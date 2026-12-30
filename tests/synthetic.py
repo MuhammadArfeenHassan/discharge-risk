@@ -64,7 +64,7 @@ def make_stays_csv(path: str, n: int = 3000, seed: int = 0) -> str:
 INDY = ["MARION", "HAMILTON", "HENDRICKS", "JOHNSON"]
 
 
-def make_cms_files(data_dir: str, n: int = 400, seed: int = 0) -> tuple[str, str]:
+def make_cms_files(data_dir: str, n: int = 400, seed: int = 0, with_qrp: bool = True) -> tuple[str, str]:
     """Provider Information + Medicare Claims Quality Measures, with CMS's column headers."""
     rng = np.random.default_rng(seed)
     ccn = [f"{rng.integers(10, 99)}{i:04d}" for i in range(n)]
@@ -121,4 +121,35 @@ def make_cms_files(data_dir: str, n: int = 400, seed: int = 0) -> tuple[str, str
     p2 = os.path.join(data_dir, "NH_QualityMsr_Claims_Dec2026.csv")
     prov.to_csv(p1, index=False)
     claims.to_csv(p2, index=False)
+    if with_qrp:
+        qrp_rows = []
+        for i in range(n):
+            stays = int(rng.integers(5, 300))
+            for prefix, mean, half in (("S_004_01_PPR_PD", 11.0, 3.4), ("S_005_02_DTC", 52 + 3 * (overall[i] - 3), 10.0)):
+                rate = rng.normal(mean, 2.5)
+                if stays < 25:
+                    cat, vals = "Number of Cases Too Small", {}
+                else:
+                    lo, hi = rate - half, rate + half
+                    ref = 11.0 if prefix.startswith("S_004") else 52.0
+                    if hi < ref:
+                        cat = "Better than the National Rate" if prefix.startswith("S_004") else "Worse than the National Rate"
+                    elif lo > ref:
+                        cat = "Worse than the National Rate" if prefix.startswith("S_004") else "Better than the National Rate"
+                    else:
+                        cat = "No Different than the National Rate"
+                    vals = {"RSRR" if prefix.startswith("S_004") else "RS_RATE": rate,
+                            "RSRR_2_5" if prefix.startswith("S_004") else "RS_RATE_2_5": lo,
+                            "RSRR_97_5" if prefix.startswith("S_004") else "RS_RATE_97_5": hi}
+                vals["VOLUME"] = stays
+                vals["COMP_PERF"] = cat
+                for suffix, v in vals.items():
+                    qrp_rows.append({"CMS Certification Number (CCN)": ccn[i], "Provider Name": f"FACILITY {i}",
+                                     "Measure Code": f"{prefix}_{suffix}",
+                                     "Score": f"{v:.2f}" if isinstance(v, float) else str(v), "Footnote": "-"})
+                if not vals.get("RSRR") and not vals.get("RS_RATE"):
+                    qrp_rows.append({"CMS Certification Number (CCN)": ccn[i], "Provider Name": f"FACILITY {i}",
+                                     "Measure Code": f"{prefix}_{'RSRR' if prefix.startswith('S_004') else 'RS_RATE'}",
+                                     "Score": "Not Available", "Footnote": "9"})
+        pd.DataFrame(qrp_rows).to_csv(os.path.join(data_dir, "Skilled_Nursing_Facility_Quality_Reporting_Program_Provider_Data_Dec2026.csv"), index=False)
     return p1, p2

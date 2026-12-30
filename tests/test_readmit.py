@@ -106,7 +106,7 @@ def test_readmission_pipeline_end_to_end(data_dir, tmp_path):
 
 
 def test_facility_scorecard(data_dir, tmp_path):
-    from readmit.snf import area_scorecard, load_facilities, run
+    from readmit.snf import area_scorecard, distinguishable, load_facilities, run
 
     fac = load_facilities(data_dir)
     assert fac["ccn"].str.len().eq(6).all()
@@ -114,14 +114,39 @@ def test_facility_scorecard(data_dir, tmp_path):
     # lower re-hospitalization -> higher US percentile (more facilities do worse)
     d = fac.dropna(subset=["rehospitalized_pct"]).sort_values("rehospitalized_pct")
     assert d["rehospitalized_pct_us_pctile"].iloc[0] > d["rehospitalized_pct_us_pctile"].iloc[-1]
+
+    # CMS QRP measures: "Not Available" becomes missing, categories are normalised
+    assert set(fac["home_vs_us"]) <= {"better", "worse", "no different", "too few stays"}
+    assert fac.loc[fac["home_vs_us"] == "too few stays", "home_rate"].isna().all()
+    rated = fac.dropna(subset=["home_lo", "home_rate", "home_hi"])
+    assert len(rated) > 0 and ((rated["home_lo"] <= rated["home_rate"]) & (rated["home_rate"] <= rated["home_hi"])).all()
+    dist = distinguishable(fac)
+    for r in dist.itertuples():
+        assert r.rated + r.too_few == len(fac) and r.better + r.worse + r.no_different == r.rated
+
     area = area_scorecard(fac, "IN", ["Marion", "Hamilton"])
     assert set(area["county"]) <= {"Marion", "Hamilton"} and len(area) > 0
-    assert area["rehospitalized_pct"].dropna().is_monotonic_increasing
+    order = area["home_vs_us"].map({"better": 0, "no different": 1, "worse": 2, "too few stays": 3})
+    assert order.is_monotonic_increasing  # facilities CMS rates better come first
 
     out = str(tmp_path / "fac")
     run(data_dir, out)
     report = open(os.path.join(out, "facility_report.md"), encoding="utf-8").read()
-    assert "Do star ratings track re-hospitalization?" in report and "Indianapolis area facilities" in report
+    for section in ("Which differences are real?", "What families see vs. outcomes", "Indianapolis area: facilities"):
+        assert section in report
+    assert os.path.getsize(os.path.join(out, "stars_vs_outcomes.png")) > 0
+
+
+def test_facility_scorecard_without_qrp_file(tmp_path):
+    from readmit.snf import area_scorecard, load_facilities, run
+
+    make_cms_files(str(tmp_path), n=200, seed=2, with_qrp=False)
+    fac = load_facilities(str(tmp_path))
+    assert "home_vs_us" not in fac.columns
+    area = area_scorecard(fac, "IN", None)
+    assert area["rehospitalized_pct"].dropna().is_monotonic_increasing
+    run(str(tmp_path), str(tmp_path / "out"), counties=None, area_name="Indiana")
+    assert "Indiana: facilities" in open(tmp_path / "out" / "facility_report.md", encoding="utf-8").read()
 
 
 def test_facility_loader_rejects_ambiguous_measures(data_dir, tmp_path):
