@@ -93,6 +93,16 @@ def audit_groups(test: pd.DataFrame) -> dict[str, pd.Series]:
     return {"age": age, "race": race, "sex": test["sex"], "insurance": payer}
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson interval for a proportion k/n."""
+    if not n:
+        return (np.nan, np.nan)
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return (float(centre - half), float(centre + half))
+
+
 def fairness_table(test: pd.DataFrame, p: np.ndarray, budget: float = 0.20, min_n: int = 100) -> pd.DataFrame:
     """Per group: who gets called and whether those who come back are reached, at one shared cut-off."""
     y = test["readmit_30"].to_numpy()
@@ -106,6 +116,8 @@ def fairness_table(test: pd.DataFrame, p: np.ndarray, budget: float = 0.20, min_
                 "attribute": dim, "group": g, "stays": n, "readmit_rate": yy.mean(),
                 "share_called": m[idx].mean(),
                 "recall": (yy & m[idx]).sum() / yy.sum() if yy.sum() else np.nan,
+                "recall_ci": wilson((yy & m[idx]).sum(), yy.sum()),
+                "readmissions": int(yy.sum()),
                 "auroc": auroc(yy, p[idx]) if n >= min_n else np.nan,
                 "predicted_rate": p[idx].mean(),
                 "small_group": n < min_n,

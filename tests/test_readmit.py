@@ -136,3 +136,15 @@ def test_facility_loader_rejects_ambiguous_measures(data_dir, tmp_path):
     pd.read_csv(os.path.join(data_dir, prov), dtype=str).to_csv(tmp_path / prov, index=False)
     with pytest.raises(ValueError, match="Several claims measures matched"):
         load_facilities(str(tmp_path))
+
+
+def test_stability_across_splits(data_dir, tmp_path):
+    from readmit.pipeline import stability
+
+    r = stability(data_dir, str(tmp_path), seeds=(0, 1), budget=0.2)
+    assert set(r["head"]["seed"]) == {0, 1} and len(r["head"]) == 8  # 4 scorers x 2 splits
+    g = r["groups"]
+    assert set(g["consistent"]) <= {"always below", "always above", "mixed"}
+    row = g.iloc[0]
+    assert row.gap_min <= row.gap_mean <= row.gap_max
+    assert "Fairness across splits" in open(tmp_path / "stability_report.md", encoding="utf-8").read()
